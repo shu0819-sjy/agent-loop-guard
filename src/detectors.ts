@@ -289,7 +289,12 @@ export function findRepetitionLoop(
   } = config;
 
   if (typeof text !== "string") return null;
-  if (text.length < minUnitLen * Math.min(minRepeats, 3)) return null;
+  // Gate on the shortest text any enabled detector could trip on. A line loop
+  // (minLineRepeats lines of >= 4 chars) can be shorter than the consecutive
+  // minimum, e.g. "true\ntrue\ntrue" is 14 chars while 5*3 = 15.
+  const consecutiveMinLen = minUnitLen * Math.min(minRepeats, 3);
+  const lineMinLen = minLineRepeats * 4 + (minLineRepeats - 1);
+  if (text.length < Math.min(consecutiveMinLen, lineMinLen)) return null;
   const tail = text.length > windowChars ? text.slice(-windowChars) : text;
 
   const hit =

@@ -279,6 +279,95 @@ await test("canonicalizeToolArgs key order", () => {
   );
 });
 
+await test("canonicalizeToolArgs nested arrays key order", () => {
+  assert.equal(
+    canonicalizeToolArgs([{ b: 1, a: 2 }, { d: 3, c: 4 }]),
+    canonicalizeToolArgs([{ a: 2, b: 1 }, { c: 4, d: 3 }]),
+  );
+});
+
+await test("canonicalizeToolArgs keeps distinct Dates", () => {
+  assert.notEqual(
+    canonicalizeToolArgs({ at: new Date(1) }),
+    canonicalizeToolArgs({ at: new Date(2) }),
+  );
+  assert.equal(
+    canonicalizeToolArgs({ at: new Date(1) }),
+    canonicalizeToolArgs({ at: new Date(1) }),
+  );
+});
+
+await test("canonicalizeToolArgs always returns string", () => {
+  assert.equal(typeof canonicalizeToolArgs(undefined), "string");
+  assert.equal(typeof canonicalizeToolArgs(null), "string");
+  assert.notEqual(canonicalizeToolArgs(undefined), canonicalizeToolArgs(null));
+});
+
+await test("canonicalizeToolArgs keeps __proto__ key", () => {
+  const withProto = JSON.parse('{"__proto__":1}');
+  assert.equal(canonicalizeToolArgs(withProto), '{"__proto__":1}');
+  assert.notEqual(canonicalizeToolArgs(withProto), canonicalizeToolArgs({}));
+});
+
+await test("canonicalizeToolArgs handles circular args", () => {
+  const a = { name: "a" };
+  a.self = a;
+  const b = { name: "b" };
+  b.self = b;
+  assert.equal(canonicalizeToolArgs(a), '{"name":"a","self":"[Circular]"}');
+  assert.notEqual(canonicalizeToolArgs(a), canonicalizeToolArgs(b));
+});
+
+await test("tool guard does not kill distinct Date args", () => {
+  const guard = createToolLoopGuard({ killIdenticalAt: 2 });
+  for (let i = 0; i < 4; i++) {
+    assert.equal(guard.check("schedule", { at: new Date(i + 1) }).allowed, true);
+  }
+});
+
+await test("tool guard undefined / null / empty args", () => {
+  const guard = createToolLoopGuard({ killIdenticalAt: 2 });
+  assert.equal(guard.check("ping", undefined).allowed, true);
+  assert.equal(guard.check("ping", undefined).allowed, false);
+  assert.equal(guard.check("ping", null).allowed, true);
+  assert.equal(guard.check("ping", "").allowed, true);
+  assert.equal(guard.check("ping", "").allowed, false);
+});
+
+await test("resetOnUserMessage clears same-tool window", () => {
+  const guard = createToolLoopGuard({
+    killIdenticalAt: 100,
+    killSameToolAt: 3,
+    sameToolWindow: 5,
+  });
+  guard.check("read", { i: 1 });
+  guard.check("read", { i: 2 });
+  guard.resetOnUserMessage();
+  assert.equal(guard.check("read", { i: 3 }).allowed, true);
+  assert.equal(guard.check("read", { i: 4 }).allowed, true);
+  assert.equal(guard.check("read", { i: 5 }).allowed, false);
+});
+
+await test("short repeated lines hit below consecutive gate", () => {
+  const hit = findRepetitionLoop("true\ntrue\ntrue");
+  assert.equal(hit?.kind, "line");
+  assert.equal(hit?.repeats, 3);
+});
+
+await test("detector input boundaries", () => {
+  assert.equal(findRepetitionLoop(""), null);
+  assert.equal(findRepetitionLoop("   \n\t"), null);
+  assert.equal(findRepetitionLoop("abc\nabc\nabc"), null);
+  assert.equal(findRepetitionLoop(undefined), null);
+});
+
+await test("detector long input uses tail window", () => {
+  const filler = "The quick brown fox jumps over the lazy dog. ".repeat(20000);
+  const hit = findRepetitionLoop(filler + "hello".repeat(3));
+  assert.equal(hit?.kind, "consecutive");
+  assert.equal(hit?.unit, "hello");
+});
+
 await test("repetition guard throttle", () => {
   const guard = createRepetitionGuard({ checkEveryChars: 20, minRepeats: 3 });
   assert.equal(guard.push("hello"), null);
@@ -301,6 +390,44 @@ await test("repetition guard reset", () => {
   guard.reset();
   assert.equal(guard.snapshot(), "");
   assert.equal(guard.push("ab"), null);
+});
+
+await test("repetition guard ignores empty deltas", () => {
+  const guard = createRepetitionGuard({ checkEveryChars: 4 });
+  assert.equal(guard.push(""), null);
+  assert.equal(guard.snapshot(), "");
+  assert.equal(guard.push("ab"), null);
+  assert.equal(guard.push(""), null);
+  assert.equal(guard.push("cd"), null);
+  assert.equal(guard.snapshot(), "abcd");
+});
+
+await test("repetition guard ignores non-string deltas", () => {
+  const guard = createRepetitionGuard({ checkEveryChars: 4, minRepeats: 3 });
+  guard.push(5);
+  guard.push(null);
+  assert.equal(guard.snapshot(), "");
+  let hit = null;
+  for (const ch of EN_CONSECUTIVE_HIT) {
+    hit = guard.push(ch);
+    if (hit) break;
+  }
+  assert.equal(hit?.kind, "consecutive");
+});
+
+await test("repetition guard long single delta", () => {
+  const guard = createRepetitionGuard({ minRepeats: 3 });
+  const filler = "The quick brown fox jumps over the lazy dog. ".repeat(5000);
+  assert.equal(guard.push(filler + "hello".repeat(3))?.kind, "consecutive");
+});
+
+await test("repetition guard reset after trip", () => {
+  const guard = createRepetitionGuard({ checkEveryChars: 4, minRepeats: 3 });
+  assert.equal(guard.push("hello".repeat(3))?.kind, "consecutive");
+  guard.reset();
+  assert.equal(guard.snapshot(), "");
+  assert.equal(guard.push("ok"), null);
+  assert.equal(guard.push(" then more"), null);
 });
 
 await test("stream trip + onTrip + stop upstream", async () => {

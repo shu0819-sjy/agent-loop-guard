@@ -24,7 +24,10 @@ export function createRepetitionGuard(
 
   return {
     push(delta: string): GuardPushResult {
-      if (!delta) return null;
+      // Defensive: JS callers may pass undefined / null / non-string chunks.
+      // Ignoring them keeps the throttle counter numeric (a number delta used
+      // to turn sinceCheck into NaN and silently disable all later checks).
+      if (typeof delta !== "string" || delta.length === 0) return null;
       text += delta;
       sinceCheck += delta.length;
       if (sinceCheck < config.checkEveryChars) return null;

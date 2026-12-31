@@ -65,8 +65,12 @@ reuses API names / identifiers without being a loop.
 
 ```
 if text is not a string → null
-if text.length < minUnitLen * min(minRepeats, 3) → null
+if text.length < min(minUnitLen * min(minRepeats, 3),
+                    minLineRepeats * 4 + (minLineRepeats - 1)) → null
 tail = text.length > windowChars ? text.slice(-windowChars) : text
+
+(The second term keeps short repeated lines such as `true\ntrue\ntrue`
+— 14 chars with defaults — eligible for the `line` detector.)
 ```
 
 ### 2.1 `consecutive` — exact trailing unit repeats
@@ -387,11 +391,14 @@ hosts that only have complete strings.
 
 ```
 sortJsonValue(value):
-  array → map recursively
-  object → keys sorted lexicographically, values recursive
+  array → map recursively (cycle → "[Circular]")
+  plain object (Object.prototype / null proto) → keys sorted lexicographically,
+    values recursive, own keys preserved (incl. "__proto__"); cycle → "[Circular]"
+  non-plain object (Date, RegExp, class instances, ...) → value as-is
   else → value as-is
 
 canonicalize(args) = JSON.stringify(sortJsonValue(args))
+  undefined result (e.g. undefined / symbol / function args) → "undefined"
   on throw → String(args)
 ```
 
