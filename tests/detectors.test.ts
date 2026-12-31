@@ -53,6 +53,44 @@ describe("findRepetitionLoop — line", () => {
   it("misses two-line spam below threshold", () => {
     expect(findRepetitionLoop(EN_LINE_BELOW_THRESHOLD)).toBeNull();
   });
+
+  it("hits short repeated lines that sit below the consecutive length gate", () => {
+    // 14 chars total (< minUnitLen * minRepeats = 15) but a valid 3-line loop.
+    const hit = findRepetitionLoop("true\ntrue\ntrue");
+    expect(hit?.kind).toBe("line");
+    expect(hit!.repeats).toBe(3);
+    expect(hit!.unit).toBe("true");
+  });
+
+  it("still misses too-short text and short line units", () => {
+    expect(findRepetitionLoop("")).toBeNull();
+    expect(findRepetitionLoop("abc\nabc\nabc")).toBeNull();
+    expect(findRepetitionLoop("hi")).toBeNull();
+  });
+});
+
+describe("findRepetitionLoop — input boundaries", () => {
+  it("returns null for empty and whitespace-only input", () => {
+    expect(findRepetitionLoop("")).toBeNull();
+    expect(findRepetitionLoop("   \n\t")).toBeNull();
+  });
+
+  it("returns null for non-string input without throwing", () => {
+    expect(findRepetitionLoop(undefined as unknown as string)).toBeNull();
+    expect(findRepetitionLoop(123 as unknown as string)).toBeNull();
+  });
+
+  it("detects a loop at the end of a very long input using the tail window", () => {
+    const filler = "The quick brown fox jumps over the lazy dog. ".repeat(20000);
+    const hit = findRepetitionLoop(filler + "hello".repeat(3));
+    expect(hit?.kind).toBe("consecutive");
+    expect(hit!.unit).toBe("hello");
+  });
+
+  it("does not trip on long unique prose", () => {
+    const unique = Array.from({ length: 4000 }, (_, i) => `token${i}`).join(" ");
+    expect(findRepetitionLoop(unique)).toBeNull();
+  });
 });
 
 describe("findRepetitionLoop — norm-stem", () => {

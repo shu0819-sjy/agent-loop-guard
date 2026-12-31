@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `canonicalizeToolArgs` no longer collapses non-plain objects such as `Date`
+  to `{}` (different `Date` arguments were treated as identical tool calls).
+- `canonicalizeToolArgs` always returns a string (`undefined` / symbol / function
+  arguments now map to `"undefined"` instead of `undefined`).
+- Plain-object canonicalization keeps own keys named `__proto__` instead of
+  dropping them, and replaces circular references with `"[Circular]"` so
+  circular arguments no longer all collapse to `"[object Object]"`.
+- `findRepetitionLoop` length gate now also accounts for the shortest `line`
+  loop, so short repeated lines like `true\ntrue\ntrue` (14 chars) are detected.
+- `createRepetitionGuard().push()` ignores non-string deltas; previously a
+  numeric delta turned the throttle counter into `NaN` and silently disabled
+  every later check.
+
+### Tests
+
+- Added regression tests (Vitest + single-process node runner) for empty /
+  non-string / very long inputs, repeated `Date` and `undefined` args,
+  `__proto__` keys, circular args, and reset state cleanup.
+
 ## [0.1.0] — 2026-09-25
 
 Initial release. Extracted from a production agent anti-loop setup and

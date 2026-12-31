@@ -33,6 +33,46 @@ describe("createRepetitionGuard — throttle", () => {
     expect(guard.snapshot()).toBe("");
     expect(guard.push("ab")).toBeNull();
   });
+
+  it("ignores empty deltas without disturbing the throttle", () => {
+    const guard = createRepetitionGuard({ checkEveryChars: 4 });
+    expect(guard.push("")).toBeNull();
+    expect(guard.snapshot()).toBe("");
+    expect(guard.push("ab")).toBeNull();
+    expect(guard.push("")).toBeNull();
+    expect(guard.push("cd")).toBeNull(); // throttle fires here (no loop yet)
+    expect(guard.snapshot()).toBe("abcd");
+  });
+
+  it("ignores non-string deltas instead of poisoning the throttle", () => {
+    const guard = createRepetitionGuard({ checkEveryChars: 4, minRepeats: 3 });
+    guard.push(5 as unknown as string);
+    guard.push(null as unknown as string);
+    expect(guard.snapshot()).toBe("");
+    let hit: RepetitionHit | null = null;
+    for (const ch of EN_CONSECUTIVE_HIT) {
+      hit = guard.push(ch);
+      if (hit) break;
+    }
+    expect(hit?.kind).toBe("consecutive");
+  });
+
+  it("detects a loop after a very long single delta", () => {
+    const guard = createRepetitionGuard({ minRepeats: 3 });
+    const filler = "The quick brown fox jumps over the lazy dog. ".repeat(5000);
+    expect(guard.push(filler + "hello".repeat(3))?.kind).toBe("consecutive");
+    expect(guard.snapshot().length).toBeGreaterThan(filler.length);
+  });
+
+  it("reset clears state after a trip so a fresh stream is clean", () => {
+    const guard = createRepetitionGuard({ checkEveryChars: 4, minRepeats: 3 });
+    const hit = guard.push("hello".repeat(3));
+    expect(hit?.kind).toBe("consecutive");
+    guard.reset();
+    expect(guard.snapshot()).toBe("");
+    expect(guard.push("ok")).toBeNull();
+    expect(guard.push(" then more")).toBeNull();
+  });
 });
 
 describe("guardAsyncIterable — trip semantics", () => {

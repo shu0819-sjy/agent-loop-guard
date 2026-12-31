@@ -128,4 +128,79 @@ describe("canonicalizeToolArgs", () => {
       canonicalizeToolArgs({ a: { b: 2, c: 3 }, z: 1 }),
     );
   });
+
+  it("ignores key order inside arrays of objects", () => {
+    expect(canonicalizeToolArgs([{ b: 1, a: 2 }, { d: 3, c: 4 }])).toBe(
+      canonicalizeToolArgs([{ a: 2, b: 1 }, { c: 4, d: 3 }]),
+    );
+  });
+
+  it("keeps different Date arguments distinct", () => {
+    expect(canonicalizeToolArgs({ at: new Date(1) })).not.toBe(
+      canonicalizeToolArgs({ at: new Date(2) }),
+    );
+    expect(canonicalizeToolArgs({ at: new Date(1) })).toBe(
+      canonicalizeToolArgs({ at: new Date(1) }),
+    );
+  });
+
+  it("always returns a string, including for undefined / null args", () => {
+    expect(typeof canonicalizeToolArgs(undefined)).toBe("string");
+    expect(typeof canonicalizeToolArgs(null)).toBe("string");
+    expect(canonicalizeToolArgs(undefined)).not.toBe(canonicalizeToolArgs(null));
+  });
+
+  it("does not drop a __proto__ own key", () => {
+    const withProtoKey = JSON.parse('{"__proto__":1}') as Record<string, unknown>;
+    expect(canonicalizeToolArgs(withProtoKey)).toBe('{"__proto__":1}');
+    expect(canonicalizeToolArgs(withProtoKey)).not.toBe(canonicalizeToolArgs({}));
+  });
+
+  it("canonicalizes circular args deterministically without throwing", () => {
+    const a: Record<string, unknown> = { name: "a" };
+    a.self = a;
+    const b: Record<string, unknown> = { name: "b" };
+    b.self = b;
+    expect(canonicalizeToolArgs(a)).toBe('{"name":"a","self":"[Circular]"}');
+    expect(canonicalizeToolArgs(a)).not.toBe(canonicalizeToolArgs(b));
+  });
+});
+
+describe("createToolLoopGuard — argument edge cases", () => {
+  it("does not treat different Date args as identical", () => {
+    const guard = createToolLoopGuard({ killIdenticalAt: 2 });
+    for (let i = 0; i < 4; i++) {
+      expect(guard.check("schedule", { at: new Date(i + 1) }).allowed).toBe(true);
+    }
+  });
+
+  it("treats nested key-order shuffles as the same call", () => {
+    const guard = createToolLoopGuard({ killIdenticalAt: 3 });
+    expect(guard.check("edit", { file: { path: "a", mode: "r" } }).allowed).toBe(true);
+    expect(guard.check("edit", { file: { mode: "r", path: "a" } }).allowed).toBe(true);
+    expect(guard.check("edit", { file: { path: "a", mode: "r" } }).allowed).toBe(false);
+  });
+
+  it("handles undefined / null / empty-string args without throwing", () => {
+    const guard = createToolLoopGuard({ killIdenticalAt: 2 });
+    expect(guard.check("ping", undefined).allowed).toBe(true);
+    expect(guard.check("ping", undefined).allowed).toBe(false);
+    expect(guard.check("ping", null).allowed).toBe(true);
+    expect(guard.check("ping", "").allowed).toBe(true);
+    expect(guard.check("ping", "").allowed).toBe(false);
+  });
+
+  it("resetOnUserMessage clears the same-tool sliding window too", () => {
+    const guard = createToolLoopGuard({
+      killIdenticalAt: 100,
+      killSameToolAt: 3,
+      sameToolWindow: 5,
+    });
+    guard.check("read", { i: 1 });
+    guard.check("read", { i: 2 });
+    guard.resetOnUserMessage();
+    expect(guard.check("read", { i: 3 }).allowed).toBe(true);
+    expect(guard.check("read", { i: 4 }).allowed).toBe(true);
+    expect(guard.check("read", { i: 5 }).allowed).toBe(false);
+  });
 });

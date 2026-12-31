@@ -18,15 +18,36 @@ export function wildcardMatch(value: string, patterns: string[]): boolean {
   });
 }
 
-/** Recursively sort object keys so argument identity ignores key order. */
-export function sortJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJsonValue);
-  if (value !== null && typeof value === "object") {
+/** True only for plain objects (`{}` / `Object.create(null)`), not class instances. */
+function isPlainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Recursively sort plain-object keys so argument identity ignores key order.
+ * Non-plain objects (Date, RegExp, class instances, ...) are kept as-is so
+ * JSON.stringify can still use their toJSON / own serialization instead of
+ * collapsing every instance to `{}`. Cycles become the marker "[Circular]".
+ */
+export function sortJsonValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
+    const out = value.map((item) => sortJsonValue(item, seen));
+    seen.delete(value);
+    return out;
+  }
+  if (value !== null && typeof value === "object" && isPlainObject(value)) {
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
     const record = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
+    // Null-prototype target so keys like "__proto__" stay own data properties.
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(record).sort()) {
-      sorted[key] = sortJsonValue(record[key]);
+      sorted[key] = sortJsonValue(record[key], seen);
     }
+    seen.delete(value);
     return sorted;
   }
   return value;
@@ -35,7 +56,8 @@ export function sortJsonValue(value: unknown): unknown {
 /** Stable string form of tool arguments (key-order independent). */
 export function canonicalizeToolArgs(args: unknown): string {
   try {
-    return JSON.stringify(sortJsonValue(args));
+    const serialized = JSON.stringify(sortJsonValue(args));
+    return serialized === undefined ? "undefined" : serialized;
   } catch {
     return String(args);
   }
