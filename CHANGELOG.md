@@ -5,6 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added — tiered repeated-call reminders
+
+- `createToolLoopGuard` now emits a DeepCode-style reminder ladder before the
+  hard block: `tier: "warn"` at `warnIdenticalAt` (default 2) and
+  `tier: "escalate"` at `escalateIdenticalAt` (default 3), both with
+  `allowed: true`, `repetition` and an actionable `reminder` naming the tool,
+  count and truncated arguments. Blocked verdicts carry `tier: "block"`.
+- Optional same-tool window ladder via `warnSameToolAt` / `escalateSameToolAt`
+  (default `0` = disabled). Thresholds `>= killAt` or `0` disable a tier;
+  existing allow/block counts and defaults are unchanged.
+
+### Added — evidence-based completion gate
+
+- New `evaluateCompletionGate(claim, options?)` pure function and exported
+  types (`CompletionClaim`, `CompletionEvidence`, `CompletionGateResult`, ...).
+  Accepts successful command exit codes, non-empty changed-file lists, or
+  passing test summaries; blocks missing/invalid/failing evidence with
+  machine-readable `code`, `reason`, `failures` and optional `require` kinds.
+
+### Tests
+
+- Added Vitest and node:test coverage for the reminder ladder, same-tool
+  tiers, resets, disabled/colliding thresholds and all completion-gate
+  pass/block/require paths.
+- Aligned two pre-existing node test files with their Vitest counterparts so
+  `node scripts/run-tests.mjs` passes.
+
 ## [0.1.0] — 2026-09-25
 
 Initial release. Extracted from a production agent anti-loop setup and

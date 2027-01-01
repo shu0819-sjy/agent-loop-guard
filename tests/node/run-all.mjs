@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { findRepetitionLoop } from "../../dist/detectors.js";
 import { createRepetitionGuard } from "../../dist/repetition-guard.js";
 import { createToolLoopGuard } from "../../dist/tool-loop-guard.js";
+import { evaluateCompletionGate } from "../../dist/completion-gate.js";
 import { guardAsyncIterable } from "../../dist/stream.js";
 import { canonicalizeToolArgs } from "../../dist/utils.js";
 import {
@@ -396,6 +397,139 @@ await test("stream mapChunk skip null", async () => {
   }
   assert.equal(out.filter((c) => c.type === "delta").length, 2);
   assert.deepEqual(out.at(-1), { type: "end", reason: "incomplete" });
+});
+
+await test("tiered reminder ladder default", () => {
+  const guard = createToolLoopGuard();
+  const args = { path: "a.ts" };
+  const first = guard.check("read", args);
+  assert.equal(first.allowed, true);
+  assert.equal(first.tier, undefined);
+  const second = guard.check("read", args);
+  assert.equal(second.allowed, true);
+  assert.equal(second.tier, "warn");
+  assert.match(second.reminder, /read/);
+  const third = guard.check("read", args);
+  assert.equal(third.allowed, true);
+  assert.equal(third.tier, "escalate");
+  assert.match(third.reminder, /warning \(escalate\)/);
+  const fourth = guard.check("read", args);
+  assert.equal(fourth.allowed, false);
+  assert.equal(fourth.tier, "block");
+  assert.equal(fourth.kind, "identical");
+});
+
+await test("tiered reminder resets and disables", () => {
+  const guard = createToolLoopGuard({ killIdenticalAt: 4 });
+  guard.check("read", { path: "a" });
+  assert.equal(guard.check("read", { path: "a" }).tier, "warn");
+  assert.equal(guard.check("read", { path: "b" }).tier, undefined);
+  guard.resetOnUserMessage();
+  assert.equal(guard.check("read", { path: "b" }).count, 1);
+
+  const off = createToolLoopGuard({
+    killIdenticalAt: 5,
+    warnIdenticalAt: 0,
+    escalateIdenticalAt: 0,
+  });
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal(off.check("read", { path: "a" }).tier, undefined);
+  }
+  assert.equal(off.check("read", { path: "a" }).allowed, false);
+});
+
+await test("tiered same-tool reminders", () => {
+  const guard = createToolLoopGuard({
+    killIdenticalAt: 100,
+    killSameToolAt: 4,
+    warnSameToolAt: 2,
+    escalateSameToolAt: 3,
+    sameToolWindow: 6,
+  });
+  assert.equal(guard.check("read", { i: 1 }).tier, undefined);
+  assert.equal(guard.check("write", { i: 2 }).tier, undefined);
+  const warn = guard.check("read", { i: 3 });
+  assert.equal(warn.tier, "warn");
+  assert.equal(warn.repetition, "same-tool");
+  assert.equal(guard.check("read", { i: 4 }).tier, "escalate");
+  const blocked = guard.check("read", { i: 5 });
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.kind, "same-tool");
+});
+
+await test("completion gate passes with green evidence", () => {
+  const cmd = evaluateCompletionGate({
+    evidence: [{ kind: "command", command: "npm test", exitCode: 0 }],
+  });
+  assert.equal(cmd.allowed, true);
+  const files = evaluateCompletionGate({
+    evidence: [{ kind: "files", changedFiles: [" a.ts ", "a.ts", "b.ts"] }],
+  });
+  assert.equal(files.allowed, true);
+  assert.deepEqual(files.evidence, [{ kind: "files", changedFiles: ["a.ts", "b.ts"] }]);
+  const tests = evaluateCompletionGate({
+    evidence: [{ kind: "tests", passed: 7, failed: 0, total: 7 }],
+  });
+  assert.equal(tests.allowed, true);
+});
+
+await test("completion gate blocks missing evidence", () => {
+  for (const claim of [null, {}, { evidence: [] }, { evidence: null }]) {
+    const result = evaluateCompletionGate(claim);
+    assert.equal(result.allowed, false);
+    assert.equal(result.passed, false);
+    assert.ok(result.reason.includes("completion gate blocked"));
+  }
+});
+
+await test("completion gate blocks failed command and tests", () => {
+  const cmd = evaluateCompletionGate({
+    evidence: [{ kind: "command", command: "npm test", exitCode: 2 }],
+  });
+  assert.equal(cmd.allowed, false);
+  assert.equal(cmd.code, "failed-evidence");
+  assert.match(cmd.reason, /npm test/);
+  const tests = evaluateCompletionGate({
+    evidence: [{ kind: "tests", passed: 3, failed: 1, total: 4 }],
+  });
+  assert.equal(tests.allowed, false);
+  assert.equal(tests.code, "failed-evidence");
+});
+
+await test("completion gate blocks malformed evidence", () => {
+  for (const evidence of [
+    { kind: "command", command: "", exitCode: 0 },
+    { kind: "command", command: "npm test", exitCode: "0" },
+    { kind: "files", changedFiles: [] },
+    { kind: "files", changedFiles: ["ok.ts", 42] },
+    { kind: "tests", passed: 0, failed: 0 },
+    { kind: "tests", passed: 2, failed: 0, total: 5 },
+    { kind: "vibes" },
+  ]) {
+    const result = evaluateCompletionGate({ evidence: [evidence] });
+    assert.equal(result.allowed, false);
+    assert.equal(result.code, "invalid-evidence");
+  }
+});
+
+await test("completion gate requires configured evidence kinds", () => {
+  const blocked = evaluateCompletionGate(
+    { evidence: [{ kind: "command", command: "npm test", exitCode: 0 }] },
+    { require: ["command", "tests"] },
+  );
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.code, "missing-required-evidence");
+  assert.deepEqual(blocked.missing, ["tests"]);
+  const passed = evaluateCompletionGate(
+    {
+      evidence: [
+        { kind: "command", command: "npm test", exitCode: 0 },
+        { kind: "tests", passed: 5, failed: 0 },
+      ],
+    },
+    { require: ["command", "tests"] },
+  );
+  assert.equal(passed.allowed, true);
 });
 
 const passed = results.filter((r) => r.ok).length;

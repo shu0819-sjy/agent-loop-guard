@@ -123,6 +123,7 @@ toolGuard.resetOnUserMessage();
 | `findRepetitionLoop(text, options?)` | 纯函数 | 对完整字符串做离线检测 |
 | `createRepetitionGuard(options?)` | 工厂 | 流式防护：`push(delta)` / `snapshot()` / `reset()` |
 | `createToolLoopGuard(config?)` | 工厂 | 执行前防护：`check(name, args)` / `resetOnUserMessage()` / `reset()` |
+| `evaluateCompletionGate(claim, options?)` | 纯函数 | 完成声明的证据门：要求成功的命令退出码、有效变更文件或通过的测试摘要；返回 `{ allowed, passed, code?, reason?, evidence, missing, failures? }` |
 | `guardAsyncIterable(source, guard, options?)` | 异步生成器 | 包装中性 chunk 的异步可迭代对象；熔断时产出 `{ type: "end", reason: "aborted", detail: hit }` |
 | `DEFAULT_REPETITION_CONFIG` / `DEFAULT_TOOL_LOOP_CONFIG` / `DEFAULT_CONFIG` / `DEFAULT_NOTICE_TEXT` | 常量 | 冻结的模型无关默认值 |
 | `resolveRepetitionConfig(partial?)` / `resolveToolLoopConfig(partial?)` | 函数 | 将部分覆盖合并到默认值上，并应用校验下限 |
@@ -169,6 +170,12 @@ unique-ratio 被跳过，因为长篇技术推理本来就大量复用 API 名�
 - **相同调用链** — 同一次调用（工具 + 规范化参数）重复 `killIdenticalAt`
   次（默认 `4`，允许最小 `2`）后，在**执行前**拒绝，原因中写明工具名、
   计数、阈值，以及「换参数、换思路或结束任务」的指令。
+- **硬熔断前的分级提醒** — 相同调用在 `killIdenticalAt` 之前逐级升级：
+  达到 `warnIdenticalAt`（默认 `2`）仍 `allowed: true`，附带
+  `tier: "warn"` 与可操作的 `reminder`；达到 `escalateIdenticalAt`（默认
+  `3`）返回 `tier: "escalate"` 并指出工具名、次数与截断后的参数；达到
+  `killIdenticalAt` 才变为 `allowed: false`、`tier: "block"`。把阈值设为
+  `0`（或不小于硬熔断阈值）即可关闭该档，原有允许/阻断计数不变。
 - **同名滑窗（可选）** — `killSameToolAt > 0` 时启用对被跟踪工具名的滑动
   窗口（`sameToolWindow`，默认 `10`）；达到阈值以 `kind: "same-tool"` 拒绝。
   建议运维区间：`6–8` 配窗口 `10`。默认 `0` = 关闭。
@@ -177,6 +184,39 @@ unique-ratio 被跳过，因为长篇技术推理本来就大量复用 API 名�
   调用链。
 - **重置策略** — `resetOnUserMessage()` 清空相同调用链与名称窗口，允许
   跨轮次的合法重复。模型说话或工具返回**不会**重置状态。
+
+## 完成证据门（Completion evidence gate）
+
+模型自称「完成了」不算验收。`evaluateCompletionGate()` 校验完成声明是否
+附带**真实可验证证据**，不满足时返回机器可读 `code` 与明确 `reason` 阻断：
+
+```ts
+import { evaluateCompletionGate } from "agent-loop-guard";
+
+const verdict = evaluateCompletionGate({
+  evidence: [
+    { kind: "command", command: "npm test", exitCode: 0 },
+    { kind: "files", changedFiles: ["src/parser.ts"] },
+    { kind: "tests", passed: 42, failed: 0, total: 42 },
+  ],
+});
+
+if (!verdict.allowed) {
+  console.error(verdict.code, verdict.reason);
+}
+```
+
+- **command** — 需要非空 `command` 与整数 `exitCode === 0`；非零退出以
+  `code: "failed-evidence"` 阻断。
+- **files** — 需要非空 `changedFiles` 字符串数组（去空白、去重）；空列表
+  或格式错误以 `code: "invalid-evidence"` 阻断。
+- **tests** — 需要非负整数 `passed` / `failed`、至少 1 个通过、`failed === 0`，
+  且 `total`（若给出）等于 `passed + failed`。
+- **无证据** — `{}`、`{ evidence: [] }`、`null` 等以 `code: "missing-evidence"`
+  （非对象为 `"invalid-claim"`）阻断。
+- **全有或全无** — 任意一条红色/非法证据都会阻断整份声明，即使其它证据通过。
+- **`options.require`** — 如 `{ require: ["command", "tests"] }` 要求必须
+  包含指定证据类型，否则返回 `missing-required-evidence`。
 
 ## 配置默认值
 
@@ -228,7 +268,11 @@ unique-ratio 被跳过，因为长篇技术推理本来就大量复用 API 名�
 | 键 | 默认值 | 说明 |
 |---|---|---|
 | `killIdenticalAt` | `4` | 相同调用次数阈值（含），最小 `2` |
+| `warnIdenticalAt` | `2` | 首次 `warn` 提醒的相同调用次数；`0` = 关闭 |
+| `escalateIdenticalAt` | `3` | `escalate` 提醒的相同调用次数；`0` = 关闭 |
 | `killSameToolAt` | `0` | `0` = 关闭同名滑窗 |
+| `warnSameToolAt` | `0` | 同名滑窗 `warn` 阈值；`0` = 关闭 |
+| `escalateSameToolAt` | `0` | 同名滑窗 `escalate` 阈值；`0` = 关闭 |
 | `sameToolWindow` | `10` | 滑动窗口长度 |
 | `include` | `[]` | 空 = 跟踪全部工具 |
 | `exclude` | `["todo_write"]` | 完全忽略 |

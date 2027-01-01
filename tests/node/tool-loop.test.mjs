@@ -121,3 +121,104 @@ describe("canonicalizeToolArgs", () => {
     );
   });
 });
+
+describe("createToolLoopGuard — tiered repeated-call reminders", () => {
+  it("escalates warn -> escalate -> block on the default ladder", () => {
+    const guard = createToolLoopGuard();
+    const args = { path: "a.ts" };
+    const first = guard.check("read", args);
+    assert.equal(first.allowed, true);
+    assert.equal(first.tier, undefined);
+    assert.equal(first.reminder, undefined);
+
+    const second = guard.check("read", args);
+    assert.equal(second.allowed, true);
+    assert.equal(second.count, 2);
+    assert.equal(second.tier, "warn");
+    assert.equal(second.repetition, "identical");
+    assert.match(second.reminder, /reminder \(warn\)/);
+    assert.match(second.reminder, /read/);
+
+    const third = guard.check("read", args);
+    assert.equal(third.allowed, true);
+    assert.equal(third.tier, "escalate");
+    assert.match(third.reminder, /warning \(escalate\)/);
+    assert.match(third.reminder, /a\.ts/);
+
+    const fourth = guard.check("read", args);
+    assert.equal(fourth.allowed, false);
+    assert.equal(fourth.tier, "block");
+    assert.equal(fourth.kind, "identical");
+    assert.equal(fourth.count, 4);
+  });
+
+  it("resets on argument change and resetOnUserMessage", () => {
+    const guard = createToolLoopGuard({ killIdenticalAt: 4 });
+    guard.check("read", { path: "a" });
+    assert.equal(guard.check("read", { path: "a" }).tier, "warn");
+    const switched = guard.check("read", { path: "b" });
+    assert.equal(switched.count, 1);
+    assert.equal(switched.tier, undefined);
+
+    guard.check("read", { path: "b" });
+    guard.resetOnUserMessage();
+    const afterReset = guard.check("read", { path: "b" });
+    assert.equal(afterReset.count, 1);
+    assert.equal(afterReset.tier, undefined);
+  });
+
+  it("disables tiers when thresholds are 0 or collide with kill", () => {
+    const off = createToolLoopGuard({
+      killIdenticalAt: 5,
+      warnIdenticalAt: 0,
+      escalateIdenticalAt: 0,
+    });
+    for (let i = 1; i <= 4; i += 1) {
+      const verdict = off.check("read", { path: "a" });
+      assert.equal(verdict.allowed, true);
+      assert.equal(verdict.tier, undefined);
+    }
+    assert.equal(off.check("read", { path: "a" }).allowed, false);
+
+    const tight = createToolLoopGuard({
+      killIdenticalAt: 3,
+      warnIdenticalAt: 3,
+      escalateIdenticalAt: 3,
+    });
+    assert.equal(tight.check("read", { path: "a" }).tier, undefined);
+    assert.equal(tight.check("read", { path: "a" }).tier, undefined);
+    assert.equal(tight.check("read", { path: "a" }).allowed, false);
+  });
+
+  it("supports a tiered same-tool window when configured", () => {
+    const guard = createToolLoopGuard({
+      killIdenticalAt: 100,
+      killSameToolAt: 4,
+      warnSameToolAt: 2,
+      escalateSameToolAt: 3,
+      sameToolWindow: 6,
+    });
+    assert.equal(guard.check("read", { i: 1 }).tier, undefined);
+    assert.equal(guard.check("write", { i: 2 }).tier, undefined);
+    const warn = guard.check("read", { i: 3 });
+    assert.equal(warn.tier, "warn");
+    assert.equal(warn.repetition, "same-tool");
+    const escalate = guard.check("read", { i: 4 });
+    assert.equal(escalate.tier, "escalate");
+    const blocked = guard.check("read", { i: 5 });
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.kind, "same-tool");
+    assert.equal(blocked.tier, "block");
+  });
+
+  it("truncates long argument previews in the escalate reminder", () => {
+    const guard = createToolLoopGuard({ killIdenticalAt: 4 });
+    const args = { path: "x".repeat(400) };
+    guard.check("read", args);
+    guard.check("read", args);
+    const third = guard.check("read", args);
+    assert.equal(third.tier, "escalate");
+    assert.match(third.reminder, /…/);
+    assert.ok(third.reminder.length < 400);
+  });
+});

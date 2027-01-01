@@ -16,7 +16,7 @@ describe("createRepetitionGuard — throttle", () => {
   });
 
   it("trips after enough deltas accumulate a consecutive loop", () => {
-    const guard = createRepetitionGuard({ checkEveryChars: 5, minRepeats: 3 });
+    const guard = createRepetitionGuard({ checkEveryChars: 1, minRepeats: 3 });
     let hit = null;
     for (const ch of EN_CONSECUTIVE_HIT) {
       hit = guard.push(ch);

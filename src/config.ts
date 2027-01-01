@@ -47,7 +47,11 @@ export const DEFAULT_REPETITION_CONFIG: Readonly<RepetitionConfig> = Object.free
 
 export const DEFAULT_TOOL_LOOP_CONFIG: Readonly<ToolLoopConfig> = Object.freeze({
   killIdenticalAt: 4,
+  warnIdenticalAt: 2,
+  escalateIdenticalAt: 3,
   killSameToolAt: 0,
+  warnSameToolAt: 0,
+  escalateSameToolAt: 0,
   sameToolWindow: 10,
   include: [],
   exclude: ["todo_write"],
@@ -150,22 +154,68 @@ export function resolveRepetitionConfig(
   };
 }
 
+function resolveTierThreshold(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  if (value <= 0) return 0;
+  return Math.max(1, Math.floor(value));
+}
+
+/**
+ * Normalize warn/escalate thresholds so they sit strictly below the hard
+ * kill threshold. 0 disables a tier; out-of-range tiers become 0.
+ */
+function normalizeTiers(
+  killAt: number,
+  warnRaw: number,
+  escalateRaw: number,
+  warnFallback: number,
+  escalateFallback: number,
+): { warnAt: number; escalateAt: number } {
+  if (killAt <= 0) return { warnAt: 0, escalateAt: 0 };
+  let warnAt = resolveTierThreshold(warnRaw, warnFallback);
+  let escalateAt = resolveTierThreshold(escalateRaw, escalateFallback);
+  if (warnAt >= killAt) warnAt = 0;
+  if (escalateAt >= killAt) escalateAt = 0;
+  if (warnAt > 0 && escalateAt > 0 && warnAt >= escalateAt) escalateAt = 0;
+  return { warnAt, escalateAt };
+}
+
 /** Merge partial overrides onto tool-loop defaults with validation floors. */
 export function resolveToolLoopConfig(
   partial?: Partial<ToolLoopConfig>,
 ): ToolLoopConfig {
   const base = { ...DEFAULT_TOOL_LOOP_CONFIG, ...partial };
+  const killIdenticalAt = floorAtLeast(
+    base.killIdenticalAt,
+    2,
+    DEFAULT_TOOL_LOOP_CONFIG.killIdenticalAt,
+  );
+  const killSameToolAt = floorAtLeast(
+    base.killSameToolAt,
+    0,
+    DEFAULT_TOOL_LOOP_CONFIG.killSameToolAt,
+  );
+  const identicalTiers = normalizeTiers(
+    killIdenticalAt,
+    base.warnIdenticalAt,
+    base.escalateIdenticalAt,
+    DEFAULT_TOOL_LOOP_CONFIG.warnIdenticalAt,
+    DEFAULT_TOOL_LOOP_CONFIG.escalateIdenticalAt,
+  );
+  const sameToolTiers = normalizeTiers(
+    killSameToolAt,
+    base.warnSameToolAt,
+    base.escalateSameToolAt,
+    DEFAULT_TOOL_LOOP_CONFIG.warnSameToolAt,
+    DEFAULT_TOOL_LOOP_CONFIG.escalateSameToolAt,
+  );
   return {
-    killIdenticalAt: floorAtLeast(
-      base.killIdenticalAt,
-      2,
-      DEFAULT_TOOL_LOOP_CONFIG.killIdenticalAt,
-    ),
-    killSameToolAt: floorAtLeast(
-      base.killSameToolAt,
-      0,
-      DEFAULT_TOOL_LOOP_CONFIG.killSameToolAt,
-    ),
+    killIdenticalAt,
+    warnIdenticalAt: identicalTiers.warnAt,
+    escalateIdenticalAt: identicalTiers.escalateAt,
+    killSameToolAt,
+    warnSameToolAt: sameToolTiers.warnAt,
+    escalateSameToolAt: sameToolTiers.escalateAt,
     sameToolWindow: floorAtLeast(
       base.sameToolWindow,
       2,
