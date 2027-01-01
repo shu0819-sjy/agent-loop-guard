@@ -134,6 +134,7 @@ mapping sketch lives in [`examples/plugin-host.ts`](examples/plugin-host.ts).
 | `findRepetitionLoop(text, options?)` | pure function | Offline detection over a complete string |
 | `createRepetitionGuard(options?)` | factory | Streaming guard: `push(delta)` / `snapshot()` / `reset()` |
 | `createToolLoopGuard(config?)` | factory | Pre-execute guard: `check(name, args)` / `resetOnUserMessage()` / `reset()` |
+| `evaluateCompletionGate(claim, options?)` | pure function | Evidence gate for completion claims: requires a green command exit code, valid changed files, or a passing test summary; returns `{ allowed, passed, code?, reason?, evidence, missing, failures? }` |
 | `guardAsyncIterable(source, guard, options?)` | async generator | Wraps an async-iterable of neutral chunks; trips with `{ type: "end", reason: "aborted", detail: hit }` |
 | `DEFAULT_REPETITION_CONFIG` / `DEFAULT_TOOL_LOOP_CONFIG` / `DEFAULT_CONFIG` / `DEFAULT_NOTICE_TEXT` | consts | Frozen model-agnostic defaults |
 | `resolveRepetitionConfig(partial?)` / `resolveToolLoopConfig(partial?)` | functions | Merge partial overrides onto defaults with validation floors |
@@ -184,16 +185,65 @@ is never evaluated, so short legitimate outputs are free.
   `killIdenticalAt` times (default `4`, minimum allowed `2`) is denied
   **before execution** with a reason that names the tool, the count, the
   threshold, and the instruction to change approach or finish.
+- **Tiered reminders before hard kill** — repeated identical calls climb a
+  ladder before `killIdenticalAt`: at `warnIdenticalAt` (default `2`) the
+  verdict stays `allowed: true` with `tier: "warn"` and an actionable
+  `reminder`; at `escalateIdenticalAt` (default `3`) it returns
+  `tier: "escalate"` with tool name, count and truncated arguments. At
+  `killIdenticalAt` the verdict flips to `allowed: false`, `tier: "block"`.
+  Set a threshold to `0` (or at/above the kill threshold) to disable that
+  tier; thresholds never change the existing allow/block counts.
 - **Same-name window (optional)** — `killSameToolAt > 0` enables a sliding
   window (`sameToolWindow`, default `10`) over tracked tool names; hitting the
-  threshold denies with `kind: "same-tool"`. Suggested ops range: `6–8` with
-  window `10`. Default `0` = disabled.
+  threshold denies with `kind: "same-tool"`. Optional `warnSameToolAt` /
+  `escalateSameToolAt` (default `0` = off) enable the same warn/escalate
+  ladder for this window. Suggested ops range: `6–8` with window `10`.
+  Default `0` = disabled.
 - **Include / exclude wildcards** — `include: []` tracks everything; `exclude`
   (default `["todo_write"]`) tools are ignored entirely: never counted, and
   they do not break an identical chain.
 - **Reset policy** — `resetOnUserMessage()` clears the identical chain and the
   name window for cross-turn legitimate repeats. The model merely speaking or
   a tool returning does **not** reset state.
+
+## Completion evidence gate
+
+A model saying "done" is not acceptance. `evaluateCompletionGate()` checks
+that a completion claim carries **real, verifiable evidence** and blocks with
+a machine-readable `code` plus a human-readable `reason` when it does not:
+
+```ts
+import { evaluateCompletionGate } from "agent-loop-guard";
+
+const verdict = evaluateCompletionGate({
+  summary: "fixed the parser and ran tests",
+  evidence: [
+    { kind: "command", command: "npm test", exitCode: 0 },
+    { kind: "files", changedFiles: ["src/parser.ts", "tests/parser.test.ts"] },
+    { kind: "tests", passed: 42, failed: 0, total: 42, summary: "42 passed" },
+  ],
+});
+
+if (!verdict.allowed) {
+  // Feed verdict.reason / verdict.failures back to the agent instead of
+  // accepting the completion claim.
+  console.error(verdict.code, verdict.reason);
+}
+```
+
+- **command** — requires a non-empty `command` and integer `exitCode === 0`;
+  non-zero exits block with `code: "failed-evidence"`.
+- **files** — requires a non-empty `changedFiles` string array (trimmed and
+  deduped); empty or malformed lists block with `code: "invalid-evidence"`.
+- **tests** — requires non-negative integer `passed` / `failed`, at least one
+  passed test, `failed === 0`, and `total` (if given) equal to
+  `passed + failed`.
+- **no evidence** — `{}`, `{ evidence: [] }`, `null` and similar claims block
+  with `code: "missing-evidence"` (or `"invalid-claim"` for non-objects).
+- **all-or-nothing** — any red/invalid evidence item blocks the whole claim,
+  even if another item is green.
+- **`options.require`** — pass e.g. `{ require: ["command", "tests"] }` to
+  demand specific evidence kinds (`missing-required-evidence` otherwise).
 
 ## Configuration defaults
 
@@ -245,7 +295,11 @@ Default notice:
 | Key | Default | Notes |
 |---|---|---|
 | `killIdenticalAt` | `4` | Inclusive threshold for identical calls; minimum `2` |
+| `warnIdenticalAt` | `2` | Inclusive count for the first `warn` reminder; `0` disables |
+| `escalateIdenticalAt` | `3` | Inclusive count for the `escalate` reminder; `0` disables |
 | `killSameToolAt` | `0` | `0` = same-name window disabled |
+| `warnSameToolAt` | `0` | Inclusive same-name window count for `warn`; `0` disables |
+| `escalateSameToolAt` | `0` | Inclusive same-name window count for `escalate`; `0` disables |
 | `sameToolWindow` | `10` | Sliding window length |
 | `include` | `[]` | Empty = track all tools |
 | `exclude` | `["todo_write"]` | Ignored entirely |

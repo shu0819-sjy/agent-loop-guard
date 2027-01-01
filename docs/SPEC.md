@@ -406,11 +406,22 @@ identicalCount = (prev.key === key) ? prev.count + 1 : 1
 store { key, count: identicalCount }
 if identicalCount >= killIdenticalAt:
   return deny with actionable reason (change args / approach / finish)
+else if identicalCount >= escalateIdenticalAt:
+  return allow with tier="escalate" + reminder (tool, count, truncated args)
+else if identicalCount >= warnIdenticalAt:
+  return allow with tier="warn" + reminder (tool, count)
 ```
 
 | Parameter | Default | Notes |
 |---|---|---|
 | `killIdenticalAt` | `4` | Inclusive; minimum allowed config is 2 |
+| `warnIdenticalAt` | `2` | Inclusive; `0` disables the tier |
+| `escalateIdenticalAt` | `3` | Inclusive; `0` disables the tier |
+
+Tiers sit strictly below `killIdenticalAt`; a tier at/above the kill threshold
+or `0` is normalized to disabled. Reminders never block (`allowed: true`), so
+existing allow/block counts are unchanged. Optional same-tool window tiers use
+`warnSameToolAt` / `escalateSameToolAt` (both default `0` = disabled).
 
 **Deny reason (English default):** state tool name, count, threshold, and tell
 the model to change arguments, change approach, or finish — do not repeat.
@@ -460,8 +471,20 @@ Do **not** reset merely because the model spoke or a tool returned.
 
 ```ts
 type ToolCheckResult =
-  | { allowed: true; count: number }
-  | { allowed: false; count: number; reason: string; kind: "identical" | "same-tool" };
+  | {
+      allowed: true;
+      count: number;
+      tier?: "warn" | "escalate";
+      repetition?: "identical" | "same-tool";
+      reminder?: string;
+    }
+  | {
+      allowed: false;
+      count: number;
+      reason: string;
+      kind: "identical" | "same-tool";
+      tier: "block";
+    };
 
 interface ToolLoopGuard {
   check(toolName: string, args: unknown): ToolCheckResult;
@@ -471,6 +494,34 @@ interface ToolLoopGuard {
 ```
 
 Hosts map `allowed: false` onto their native deny / abort mechanism.
+
+---
+
+### 4.8 Evidence-based completion gate
+
+`evaluateCompletionGate(claim, options?)` independently validates that a
+completion claim carries real, verifiable evidence:
+
+```
+claim = { summary?, evidence?: Evidence[] }
+Evidence =
+  | { kind: "command"; command: string; exitCode: number }   // must be 0
+  | { kind: "files"; changedFiles: string[] }                // non-empty, trimmed, deduped
+  | { kind: "tests"; passed: number; failed: number; total?: number; summary?: string }
+```
+
+Rules:
+
+- Missing/empty evidence → `{ allowed: false, passed: false, code: "missing-evidence", reason, ... }`.
+- Any failing command (`exitCode !== 0`) or failing test summary (`failed > 0`)
+  blocks the whole claim with `code: "failed-evidence"`, even if another
+  evidence item is green.
+- Malformed items (empty command, non-integer exit code, empty changed files,
+  0 passed tests, inconsistent `total`, unknown `kind`, non-object item) block
+  with `code: "invalid-evidence"`.
+- `options.require` lists evidence kinds that must all be present; missing
+  ones block with `code: "missing-required-evidence"` and `missing: [...]`.
+- Passing result: `{ allowed: true, passed: true, evidence: [...], missing: [] }`.
 
 ---
 
@@ -520,7 +571,11 @@ export interface RepetitionConfig {
 
 export interface ToolLoopConfig {
   killIdenticalAt: number;
+  warnIdenticalAt: number;
+  escalateIdenticalAt: number;
   killSameToolAt: number;
+  warnSameToolAt: number;
+  escalateSameToolAt: number;
   sameToolWindow: number;
   include: string[];
   exclude: string[];
@@ -573,7 +628,11 @@ export interface AgentLoopGuardConfig {
 | Key | Default |
 |---|---|
 | `killIdenticalAt` | `4` |
+| `warnIdenticalAt` | `2` |
+| `escalateIdenticalAt` | `3` |
 | `killSameToolAt` | `0` |
+| `warnSameToolAt` | `0` |
+| `escalateSameToolAt` | `0` |
 | `sameToolWindow` | `10` |
 | `include` | `[]` |
 | `exclude` | `["todo_write"]` |

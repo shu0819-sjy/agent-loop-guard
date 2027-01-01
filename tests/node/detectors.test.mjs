@@ -129,12 +129,13 @@ describe("findRepetitionLoop — unique-ratio (opt-in)", () => {
   it("hits low diversity when enabled", () => {
     const hit = findRepetitionLoop(EN_UNIQUE_RATIO_HIT, {
       enableUniqueRatio: true,
+      maxUnitLen: 4,
     });
     assert.equal(hit?.kind, "unique-ratio");
   });
 
   it("misses when default-off", () => {
-    assert.equal(findRepetitionLoop(EN_UNIQUE_RATIO_HIT), null);
+    assert.equal(findRepetitionLoop(EN_UNIQUE_RATIO_HIT, { maxUnitLen: 4 }), null);
   });
 
   it("skipped in strict mode even when enabled", () => {
@@ -142,6 +143,7 @@ describe("findRepetitionLoop — unique-ratio (opt-in)", () => {
       findRepetitionLoop(EN_UNIQUE_RATIO_HIT, {
         enableUniqueRatio: true,
         strict: true,
+        maxUnitLen: 4,
       }),
       null,
     );

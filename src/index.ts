@@ -5,6 +5,14 @@
 
 export type {
   AgentLoopGuardConfig,
+  ChangedFilesEvidence,
+  CommandEvidence,
+  CompletionClaim,
+  CompletionEvidence,
+  CompletionEvidenceKind,
+  CompletionGateFailureCode,
+  CompletionGateOptions,
+  CompletionGateResult,
   GuardChunk,
   GuardPushResult,
   RepetitionConfig,
@@ -12,9 +20,12 @@ export type {
   RepetitionHit,
   RepetitionKind,
   RepetitionOptions,
+  TestSummaryEvidence,
   ToolCheckResult,
+  ToolGuardTier,
   ToolLoopConfig,
   ToolLoopGuard,
+  ToolReminderTier,
 } from "./types.js";
 
 export {
@@ -34,6 +45,8 @@ export {
 } from "./repetition-guard.js";
 
 export { createToolLoopGuard } from "./tool-loop-guard.js";
+
+export { evaluateCompletionGate } from "./completion-gate.js";
 
 export {
   guardAsyncIterable,
